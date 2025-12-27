@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Appshit Kvn Alvy</title>
+
+<style>
+body{font-family:sans-serif;background:#f4f4f4;padding:16px}
+.container{max-width:1100px;margin:auto;background:#fff;padding:16px;border-radius:12px}
+button{padding:6px 10px;margin:4px;cursor:pointer}
+input,select{padding:6px;width:100%;margin:4px 0}
+
+/* CPM grid */
+#cpmGallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.card{border:1px solid #ccc;border-radius:10px;padding:8px}
+.card-header{display:flex;gap:6px;align-items:center}
+.thumb{width:100%;height:110px;object-fit:cover;background:#ddd;border-radius:6px;margin-top:6px}
+.counter{font-size:12px;color:#555}
+
+/* modal */
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;
+align-items:flex-start;justify-content:center;overflow-y:auto;padding:20px 0;z-index:999}
+.box{background:#fff;border-radius:12px;padding:16px;width:100%;
+max-height:85vh;overflow-y:auto;position:relative}
+.cpm-box{max-width:360px}
+.gallery-box{max-width:950px}
+.settings-box{max-width:420px}
+.modal-close{position:absolute;top:10px;right:12px;font-size:18px;background:none;border:none}
+
+/* gallery */
+.slotGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+.slot{border:1px solid #ccc;border-radius:8px;padding:6px;text-align:center;position:relative}
+.form-label{font-size:12px;margin-bottom:4px;color:#444}
+.placeholder{height:120px;background:#ddd;border-radius:6px;
+display:flex;align-items:center;justify-content:center;font-size:12px;color:#666}
+.slot img{width:100%;height:120px;object-fit:cover;border-radius:6px}
+
+/* loading + progress */
+.loading{
+  pointer-events:none;
+  opacity:.6;
+}
+.progress{
+  position:absolute;
+  inset:0;
+  background:rgba(0,0,0,.6);
+  color:#fff;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  font-size:14px;
+  border-radius:8px;
+}
+</style>
+</head>
+
+<body>
+<script src="https://cdn.prinsh.com/NathanPrinsley-effect/daun-berguguran.js"></script>
+
+<div class="container">
+  <h4>Apps ini di buat oleh:</h4>
+  <h2>Kanjeng Raden Adipati Arya Tumenggung Kevin Alvy Pratama Kusuma Wijaya Ningrat Prawiradiningrat</h2>
+
+  <button onclick="openCpm()">Kelola CPM</button>
+  <button onclick="openSettings()">Settings Form</button>
+  <button onclick="exportChecked()">Export CPM Dicentang</button>
+  <button onclick="exportAll()">Export Semua CPM</button>
+
+  <div id="cpmGallery"></div>
+</div>
+
+<!-- MODALS -->
+<div id="cpmModal" class="modal">
+  <div class="box cpm-box">
+    <button class="modal-close" onclick="closeCpm()">✕</button>
+    <h3>Kelola CPM</h3>
+    <select id="deleteCpmSelect"></select>
+    <input id="newCpmName" placeholder="Nama CPM baru">
+    <button onclick="addCPM()">Tambah CPM</button>
+    <button onclick="removeCPM()">Hapus CPM</button>
+  </div>
+</div>
+
+<div id="galleryModal" class="modal">
+  <div class="box gallery-box">
+    <button class="modal-close" onclick="closeGallery()">✕</button>
+    <h3 id="galleryTitle"></h3>
+    <div id="slotGrid" class="slotGrid"></div>
+  </div>
+</div>
+
+<div id="settingsModal" class="modal">
+  <div class="box settings-box">
+    <button class="modal-close" onclick="closeSettings()">✕</button>
+    <h3>Nama Form</h3>
+    <div id="formList"></div>
+    <button onclick="addForm()">➕ Tambah Form</button>
+    <button onclick="removeForm()">➖ Kurangi Form</button>
+  </div>
+</div>
+
+<!-- LIB -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+
+<script>
+/* ================= CONFIG ================= */
+firebase.initializeApp({
+  apiKey:"AIzaSyA7hhfwMjuAvv-HMqOuNR100LzVuuvkPRE",
+  authDomain:"appshit-v1.firebaseapp.com",
+  projectId:"appshit-v1"
+});
+const db=firebase.firestore();
+
+const CLOUD_NAME="dfkbghevf";
+const UPLOAD_PRESET="cpm_upload";
+
+/* ================= STATE ================= */
+let cpmList=[], fotoData={}, formNames=[];
+let selectedCPM=null;
+
+/* ================= UTIL ================= */
+const slug=s=>s.toLowerCase().trim().replace(/\s+/g,'_');
+const safe=s=>s.replace(/[\\/:*?"<>|]/g,'');
+
+/* ================= FORM SYNC ================= */
+db.collection('config').doc('forms').onSnapshot(doc=>{
+  if(doc.exists) formNames=doc.data().names||[];
+  else{
+    formNames=[...Array(6)].map((_,i)=>`Form ${i+1}`);
+    db.collection('config').doc('forms').set({names:formNames});
+  }
+  renderCPM();
+});
+
+/* ================= CPM SYNC ================= */
+db.collection('cpm').onSnapshot(snap=>{
+  cpmList=[]; fotoData={};
+  snap.forEach(d=>{
+    cpmList.push(d.id);
+    fotoData[d.id]=d.data().photos||[];
+  });
+  renderCPM();
+});
+
+/* ================= RENDER CPM ================= */
+function renderCPM(){
+  cpmGallery.innerHTML='';
+  deleteCpmSelect.innerHTML='';
+
+  cpmList.forEach(id=>{
+    const photos=fotoData[id]||[];
+    const filled=photos.filter(x=>x?.url).length;
+    const thumb=photos.find(x=>x?.url)?.url||'';
+
+    const card=document.createElement('div');
+    card.className='card';
+    card.innerHTML=`
+      <div class="card-header">
+        <input type="checkbox" class="chk" data-id="${id}">
+        <b>${id}</b>
+      </div>
+      <div class="counter">${filled}/${formNames.length} foto</div>
+      <div class="thumb" style="background-image:url('${thumb}');
+        background-size:cover;background-position:center"></div>
+    `;
+    card.onclick=e=>{
+      if(e.target.tagName==='INPUT') return;
+      openGallery(id);
+    };
+    cpmGallery.appendChild(card);
+
+    const opt=document.createElement('option');
+    opt.value=id; opt.textContent=id;
+    deleteCpmSelect.appendChild(opt);
+  });
+}
+
+/* ================= CPM CRUD ================= */
+function openCpm(){cpmModal.style.display='flex'}
+function closeCpm(){cpmModal.style.display='none'}
+
+function addCPM(){
+  const n=newCpmName.value.trim();
+  if(!n) return alert('Nama kosong');
+  db.collection('cpm').doc(slug(n)).set({photos:[]});
+  newCpmName.value='';
+}
+function removeCPM(){
+  const id=deleteCpmSelect.value;
+  if(!id||!confirm('Hapus CPM?')) return;
+  db.collection('cpm').doc(id).delete();
+}
+
+/* ================= GALERI ================= */
+function openGallery(id){
+  selectedCPM=id;
+  galleryTitle.textContent=`CPM: ${id}`;
+  slotGrid.innerHTML='';
+  const photos=fotoData[id]||[];
+
+  formNames.forEach((f,i)=>{
+    const s=document.createElement('div');
+    s.className='slot';
+    s.innerHTML=photos[i]?.url?`
+      <div class="form-label">${f}</div>
+      <img src="${photos[i].url}">
+      <button onclick="uploadPhoto('${id}',${i})">Ganti</button>
+      <button onclick="removePhoto('${id}',${i})">Hapus</button>
+    `:`
+      <div class="form-label">${f}</div>
+      <div class="placeholder">Belum ada foto</div>
+      <button onclick="uploadPhoto('${id}',${i})">Upload</button>
+    `;
+    slotGrid.appendChild(s);
+  });
+  galleryModal.style.display='flex';
+}
+function closeGallery(){galleryModal.style.display='none'}
+
+/* ================= UPLOAD + PROGRESS ================= */
+function uploadPhoto(cpm,index){
+  const slot=document.querySelectorAll('.slot')[index];
+
+  const input=document.createElement('input');
+  input.type='file';
+  input.accept='image/*';
+
+  input.onchange=()=>{
+    const file=input.files[0];
+    if(!file) return;
+
+    slot.classList.add('loading');
+    const prog=document.createElement('div');
+    prog.className='progress';
+    prog.textContent='0%';
+    slot.appendChild(prog);
+
+    const fd=new FormData();
+    fd.append('file',file);
+    fd.append('upload_preset',UPLOAD_PRESET);
+    fd.append('folder',`cpm/${cpm}`);
+    fd.append('public_id',`form_${index+1}_${Date.now()}`);
+
+    const xhr=new XMLHttpRequest();
+    xhr.open('POST',`https://api.cloudinary.com/v1_1/${CLOUD_NAME}/image/upload`);
+
+    xhr.upload.onprogress=e=>{
+      if(e.lengthComputable){
+        prog.textContent=Math.round((e.loaded/e.total)*100)+'%';
+      }
+    };
+
+    xhr.onload=async()=>{
+      const res=JSON.parse(xhr.responseText);
+      if(!res.secure_url) return alert('Upload gagal');
+
+      const arr=[...(fotoData[cpm]||[])];
+      arr[index]={url:res.secure_url,public_id:res.public_id};
+
+      await db.collection('cpm').doc(cpm)
+        .set({photos:arr},{merge:true});
+
+      if(selectedCPM===cpm) openGallery(cpm);
+    };
+
+    xhr.onerror=()=>alert('Network error');
+    xhr.onloadend=()=>{
+      slot.classList.remove('loading');
+      prog.remove();
+    };
+
+    xhr.send(fd);
+  };
+  input.click();
+}
+
+async function removePhoto(cpm,index){
+  if(!confirm('Hapus foto ini?')) return;
+  const arr=[...(fotoData[cpm]||[])];
+  arr[index]=null;
+  await db.collection('cpm').doc(cpm)
+    .set({photos:arr},{merge:true});
+  if(selectedCPM===cpm) openGallery(cpm);
+}
+
+/* ================= SETTINGS ================= */
+function openSettings(){renderForms();settingsModal.style.display='flex'}
+function closeSettings(){settingsModal.style.display='none'}
+function renderForms(){
+  formList.innerHTML='';
+  formNames.forEach((n,i)=>{
+    const inp=document.createElement('input');
+    inp.value=n;
+    inp.oninput=()=>{
+      formNames[i]=inp.value;
+      db.collection('config').doc('forms').set({names:formNames});
+    };
+    formList.appendChild(inp);
+  });
+}
+function addForm(){
+  formNames.push(`Form ${formNames.length+1}`);
+  db.collection('config').doc('forms').set({names:formNames});
+}
+function removeForm(){
+  const i=formNames.length-1;
+  for(const c in fotoData){
+    if(fotoData[c]?.[i]) return alert('Form terakhir masih ada foto');
+  }
+  formNames.pop();
+  db.collection('config').doc('forms').set({names:formNames});
+}
+
+/* ================= EXPORT ================= */
+async function exportCPMList(list){
+  if(!list.length) return alert('Tidak ada CPM');
+  const zip=new JSZip();
+  for(const cpm of list){
+    const folder=zip.folder(cpm);
+    const photos=fotoData[cpm]||[];
+    for(let i=0;i<formNames.length;i++){
+      const f=photos[i];
+      if(!f?.url) continue;
+      const r=await fetch(f.url);
+      const b=await r.blob();
+      folder.file(`${String(i+1).padStart(2,'0')}_${safe(formNames[i])}.jpg`,b);
+    }
+  }
+  zip.generateAsync({type:'blob'})
+    .then(b=>saveAs(b,`CPM_EXPORT_${Date.now()}.zip`));
+}
+function exportChecked(){
+  exportCPMList([...document.querySelectorAll('.chk:checked')].map(x=>x.dataset.id));
+}
+function exportAll(){exportCPMList([...cpmList])}
+</script>
+</body>
+</html>
